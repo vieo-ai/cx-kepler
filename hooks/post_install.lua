@@ -7,8 +7,12 @@ function PLUGIN:PostInstall(ctx)
         local exe = dest .. "\\kepler-x64-setup.exe"
         local cmd = string.format(
             'powershell -NoProfile -Command "'
-                .. "$dest = '%s'; "
+                .. "$dest = '%s'.TrimEnd('\\'); "
                 .. "$exe = '%s'; "
+                .. "if (-not (Test-Path -LiteralPath $exe)) { "
+                .. "  $f = Get-ChildItem -LiteralPath $dest -File | Select-Object -First 1; "
+                .. "  if ($f) { $exe = $f.FullName }; "
+                .. "}; "
                 .. "if (Test-Path -LiteralPath $exe) { "
                 .. "  $tmp = Join-Path $env:TEMP ('kepler_' + [guid]::NewGuid().ToString('N')); "
                 .. "  New-Item -ItemType Directory -Path $tmp | Out-Null; "
@@ -17,16 +21,10 @@ function PLUGIN:PostInstall(ctx)
                 .. "  if ($nested) { "
                 .. "    $tmp2 = Join-Path $tmp 'unpacked'; New-Item -ItemType Directory -Path $tmp2 | Out-Null; "
                 .. "    tar.exe -xf $nested.FullName -C $tmp2; "
-                .. "    $tmp = $tmp2; "
-                .. "  }; "
-                .. "  $net45 = Get-ChildItem -LiteralPath $tmp -Directory -Filter 'net45' -Recurse | Select-Object -First 1; "
-                .. "  if ($net45) { "
-                .. "    Copy-Item -Path (Join-Path $net45.FullName '*') -Destination $dest -Recurse -Force; "
+                .. "    $net45 = Get-ChildItem -LiteralPath $tmp2 -Directory -Filter 'net45' -Recurse | Select-Object -First 1; "
+                .. "    if ($net45) { Copy-Item -Path (Join-Path $net45.FullName '*') -Destination $dest -Recurse -Force }; "
                 .. "  } else { "
-                .. "    $env:LOCALAPPDATA = $dest; "
-                .. "    Start-Process -FilePath $exe -ArgumentList '/S' -Wait; "
-                .. "    $appDir = Get-ChildItem -LiteralPath $dest -Directory -Filter 'app-*' -Recurse | Select-Object -First 1; "
-                .. "    if ($appDir) { Copy-Item -Path (Join-Path $appDir.FullName '*') -Destination $dest -Recurse -Force }; "
+                .. "    Start-Process -FilePath $exe -ArgumentList ('/S /D=' + $dest) -Wait; "
                 .. "  }; "
                 .. "  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue; "
                 .. "  Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue; "
@@ -37,7 +35,7 @@ function PLUGIN:PostInstall(ctx)
         )
         local ok = os.execute(cmd)
         if not ok then
-            error("Failed to install Kepler into " .. dest)
+            error("Failed to unpack Kepler into " .. dest)
         end
         return
     end
@@ -62,13 +60,18 @@ function PLUGIN:PostInstall(ctx)
         return
     end
 
-    local appimg = dest .. "/kepler-x64.AppImage"
+    -- Linux: extract AppImage and expose a clean bin/kepler entrypoint
     local cmd = string.format(
-        'set -e; chmod +x "%s"; cd "%s" && "%s" --appimage-extract >/dev/null; rm -f "%s"',
-        appimg,
-        dest,
-        appimg,
-        appimg
+        'set -e; cd "%s"; '
+            .. 'APPIMG=$(find . -maxdepth 1 -type f | head -n 1); '
+            .. 'if [ -n "$APPIMG" ]; then '
+            .. '  chmod +x "$APPIMG"; '
+            .. '  "$APPIMG" --appimage-extract >/dev/null; '
+            .. '  rm -f "$APPIMG"; '
+            .. '  mkdir -p bin; '
+            .. '  ln -sf ../squashfs-root/AppRun bin/kepler; '
+            .. 'fi',
+        dest
     )
     local ok = os.execute(cmd)
     if not ok then
