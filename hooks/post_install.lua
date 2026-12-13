@@ -1,69 +1,69 @@
---- Performs additional setup after installation
---- Documentation: https://mise.jdx.dev/tool-plugin-development.html#postinstall-hook
---- @param ctx {rootPath: string, runtimeVersion: string, sdkInfo: table} Context
 function PLUGIN:PostInstall(ctx)
-    local sdkInfo = ctx.sdkInfo[PLUGIN.name]
-    local path = sdkInfo.path
-    -- local version = sdkInfo.version
+    local sdk = ctx.sdkInfo["kepler"]
+    local dest = sdk.path
+    local os_type = RUNTIME.osType:lower()
 
-    -- Example 1: Single binary file (most common)
-    -- The file is downloaded directly, move it to bin/ and make executable
-    os.execute("mkdir -p " .. path .. "/bin")
-
-    local srcFile = path .. "/" .. PLUGIN.name
-    local destFile = path .. "/bin/" .. PLUGIN.name
-
-    -- Move and make executable
-    local result = os.execute("mv " .. srcFile .. " " .. destFile .. " && chmod +x " .. destFile)
-    if result ~= 0 then
-        error("Failed to install " .. PLUGIN.name .. " binary")
+    if os_type == "windows" then
+        local cmd = string.format(
+            'powershell -NoProfile -Command "'
+                .. "$dest = '%s'; "
+                .. "$pkg = Get-ChildItem -LiteralPath $dest | Where-Object { $_.Extension -in '.nupkg','.exe' } | Select-Object -First 1; "
+                .. 'if ($pkg) { '
+                .. "  $tmp = Join-Path $env:TEMP ('kepler_' + [guid]::NewGuid().ToString('N')); "
+                .. '  New-Item -ItemType Directory -Path $tmp | Out-Null; '
+                .. '  tar.exe -xf $pkg.FullName -C $tmp 2>$null; '
+                .. "  $nested = Get-ChildItem -LiteralPath $tmp -Filter '*-full.nupkg' | Select-Object -First 1; "
+                .. '  if ($nested) { '
+                .. "    $tmp2 = Join-Path $tmp 'unpacked'; New-Item -ItemType Directory -Path $tmp2 | Out-Null; "
+                .. '    tar.exe -xf $nested.FullName -C $tmp2; '
+                .. '    $tmp = $tmp2; '
+                .. '  }; '
+                .. "  $net45 = Join-Path $tmp 'lib\\net45'; "
+                .. "  if (Test-Path $net45) { Copy-Item -Path (Join-Path $net45 '*') -Destination $dest -Recurse -Force } "
+                .. '  else { '
+                .. '    $env:LOCALAPPDATA = $dest; '
+                .. "    Start-Process -FilePath $pkg.FullName -ArgumentList '--silent' -Wait; "
+                .. '  }; '
+                .. '  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue; '
+                .. '  Remove-Item -LiteralPath $pkg.FullName -Force -ErrorAction SilentlyContinue; '
+                .. '}"',
+            dest
+        )
+        local ok = os.execute(cmd)
+        if not ok then
+            error("Failed to install Kepler into " .. dest)
+        end
+        return
     end
 
-    -- Verify installation works
-    local testResult = os.execute(destFile .. " --version > /dev/null 2>&1")
-    if testResult ~= 0 then
-        error(PLUGIN.name .. " installation appears to be broken")
+    if os_type == "darwin" then
+        local cmd = string.format(
+            'set -e; DMG=$(ls "%s"/*.dmg | head -n 1); MNT=$(mktemp -d); '
+                .. 'hdiutil attach "$DMG" -nobrowse -quiet -mountpoint "$MNT"; '
+                .. 'cp -R "$MNT/Kepler.app" "%s/"; '
+                .. 'hdiutil detach "$MNT" -quiet; rmdir "$MNT"; rm -f "$DMG"',
+            dest,
+            dest
+        )
+        local ok = os.execute(cmd)
+        if not ok then
+            error("Failed to extract Kepler.app from DMG into " .. dest)
+        end
+        return
     end
 
-    -- Example 2: Archive already extracted by mise
-    -- If pre_install returns a .tar.gz or .zip, mise extracts it automatically
-    -- You might just need to move files around:
-    --[[
-    os.execute("mkdir -p " .. path .. "/bin")
-    os.execute("mv " .. path .. "/<TOOL>-*/bin/* " .. path .. "/bin/")
-    os.execute("chmod +x " .. path .. "/bin/*")
-    --]]
-
-    -- Example 3: Multiple binaries
-    --[[
-    os.execute("mkdir -p " .. path .. "/bin")
-    local binaries = {"tool1", "tool2", "tool3"}
-    for _, binary in ipairs(binaries) do
-        os.execute("mv " .. path .. "/" .. binary .. " " .. path .. "/bin/")
-        os.execute("chmod +x " .. path .. "/bin/" .. binary)
+    local cmd = string.format(
+        'set -e; APPIMG=$(ls "%s"/*.AppImage 2>/dev/null | head -n 1 || true); '
+            .. 'if [ -n "$APPIMG" ]; then '
+            .. '  chmod +x "$APPIMG"; '
+            .. '  cd "%s" && "$APPIMG" --appimage-extract >/dev/null; '
+            .. '  rm -f "$APPIMG"; '
+            .. 'fi',
+        dest,
+        dest
+    )
+    local ok = os.execute(cmd)
+    if not ok then
+        error("Failed to unpack Kepler AppImage into " .. dest)
     end
-    --]]
-
-    -- Example 4: No action needed
-    -- If the archive already has the correct structure (bin/ directory),
-    -- you might not need to do anything:
-    --[[
-    -- Archive already contains bin/<TOOL>, just verify it works
-    local testResult = os.execute(path .. "/bin/<TOOL> --version > /dev/null 2>&1")
-    if testResult ~= 0 then
-        error("<TOOL> installation appears to be broken")
-    end
-    --]]
-
-    -- Example 5: Platform-specific setup
-    --[[
-    -- RUNTIME object is provided by mise/vfox
-    if RUNTIME.osType ~= "Windows" then
-        -- Unix-like systems: make binaries executable
-        os.execute("chmod +x " .. path .. "/bin/*")
-    else
-        -- Windows-specific setup if needed
-        -- e.g., adding .exe extension or handling batch files
-    end
-    --]]
 end
