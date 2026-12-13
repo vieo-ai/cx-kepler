@@ -1,78 +1,88 @@
---- Returns download information for a specific version
---- Documentation: https://mise.jdx.dev/tool-plugin-development.html#preinstall-hook
---- @param ctx {version: string, runtimeVersion: string} Context
---- @return table Version and download information
+local http = require("http")
+
+local function resolve_kepler_url(version, os_type, arch)
+    local override = os.getenv("KEPLER_DOWNLOAD_URL")
+    if override and override ~= "" then
+        return override
+    end
+
+    local resp, err = http.get({ url = "https://www.gitkraken.com/kepler/download" })
+    if err == nil and resp.status_code == 200 then
+        local patterns = {}
+        if os_type == "windows" then
+            patterns = {
+                "https://[^\"'%s]+windows[^\"'%s]+%.nupkg",
+                "https://[^\"'%s]+win32[^\"'%s]+%.exe",
+                "https://[^\"'%s]+Kepler[^\"'%s]+%.exe",
+            }
+        elseif os_type == "darwin" then
+            if arch == "arm64" then
+                patterns = { "https://[^\"'%s]+arm64[^\"'%s]+%.dmg", "https://[^\"'%s]+Kepler[^\"'%s]+%.dmg" }
+            else
+                patterns = { "https://[^\"'%s]+x64[^\"'%s]+%.dmg", "https://[^\"'%s]+Kepler[^\"'%s]+%.dmg" }
+            end
+        else
+            if arch == "arm64" then
+                patterns = {
+                    "https://[^\"'%s]+arm64[^\"'%s]+%.AppImage",
+                    "https://[^\"'%s]+aarch64[^\"'%s]+%.AppImage",
+                }
+            else
+                patterns = {
+                    "https://[^\"'%s]+x86_64[^\"'%s]+%.AppImage",
+                    "https://[^\"'%s]+amd64[^\"'%s]+%.AppImage",
+                    "https://[^\"'%s]+Kepler[^\"'%s]+%.AppImage",
+                }
+            end
+        end
+
+        for _, pat in ipairs(patterns) do
+            local match = resp.body:match(pat)
+            if match then
+                return match
+            end
+        end
+    end
+
+    if os_type == "windows" then
+        return "https://api.gitkraken.dev/kepler/releases/production/windows/"
+            .. arch
+            .. "/"
+            .. version
+            .. "/kepler-"
+            .. version
+            .. "-full.nupkg"
+    elseif os_type == "darwin" then
+        return "https://api.gitkraken.dev/kepler/releases/production/darwin/"
+            .. arch
+            .. "/"
+            .. version
+            .. "/Kepler-"
+            .. version
+            .. "-"
+            .. arch
+            .. ".dmg"
+    end
+
+    local linux_arch = arch == "arm64" and "arm64" or "x86_64"
+    return "https://api.gitkraken.dev/kepler/releases/production/linux/"
+        .. linux_arch
+        .. "/"
+        .. version
+        .. "/Kepler-"
+        .. version
+        .. "-"
+        .. linux_arch
+        .. ".AppImage"
+end
+
 function PLUGIN:PreInstall(ctx)
-    local version = ctx.version
-    -- ctx.runtimeVersion contains the full version string if needed
-
-    -- Example 1: Simple binary download
-    -- local url = "https://github.com/<GITHUB_USER>/<GITHUB_REPO>/releases/download/v" .. version .. "/<TOOL>-linux-amd64"
-
-    -- Example 2: Platform-specific binary
-    -- local platform = get_platform() -- Uncomment the helper function below
-    -- local url = "https://github.com/<GITHUB_USER>/<GITHUB_REPO>/releases/download/v" .. version .. "/<TOOL>-" .. platform
-
-    -- Example 3: Archive (tar.gz, zip) - mise will extract automatically
-    -- local url = "https://github.com/<GITHUB_USER>/<GITHUB_REPO>/releases/download/v" .. version .. "/<TOOL>-" .. version .. "-linux-amd64.tar.gz"
-
-    -- Example 4: Raw file from repository
-    -- local url = "https://raw.githubusercontent.com/<GITHUB_USER>/<GITHUB_REPO>/" .. version .. "/bin/<TOOL>"
-
-    -- Replace with your actual download URL pattern
-    local url = "https://example.com/<TOOL>/releases/download/" .. version .. "/<TOOL>"
-
-    -- Optional: Fetch checksum for verification
-    -- local sha256 = fetch_checksum(version) -- Implement if checksums are available
+    local version = tostring(ctx.version):gsub("^v", "")
+    local os_type = RUNTIME.osType:lower()
+    local arch = RUNTIME.archType == "arm64" and "arm64" or "x64"
 
     return {
         version = version,
-        url = url,
-        -- sha256 = sha256, -- Optional but recommended for security
-        note = "Downloading <TOOL> " .. version,
-        -- addition = { -- Optional: download additional components
-        --     {
-        --         name = "component",
-        --         url = "https://example.com/component.tar.gz"
-        --     }
-        -- }
+        url = resolve_kepler_url(version, os_type, arch),
     }
 end
-
--- Helper function for platform detection (uncomment and modify as needed)
---[[
-local function get_platform()
-    -- RUNTIME object is provided by mise/vfox
-    -- RUNTIME.osType: "Windows", "Linux", "Darwin"
-    -- RUNTIME.archType: "amd64", "386", "arm64", etc.
-
-    local os_name = RUNTIME.osType:lower()
-    local arch = RUNTIME.archType
-
-    -- Map to your tool's platform naming convention
-    -- Adjust these mappings based on how your tool names its releases
-    local platform_map = {
-        ["darwin"] = {
-            ["amd64"] = "darwin-amd64",
-            ["arm64"] = "darwin-arm64",
-        },
-        ["linux"] = {
-            ["amd64"] = "linux-amd64",
-            ["arm64"] = "linux-arm64",
-            ["386"] = "linux-386",
-        },
-        ["windows"] = {
-            ["amd64"] = "windows-amd64",
-            ["386"] = "windows-386",
-        }
-    }
-
-    local os_map = platform_map[os_name]
-    if os_map then
-        return os_map[arch] or "linux-amd64"  -- fallback
-    end
-
-    -- Default fallback
-    return "linux-amd64"
-end
---]]
