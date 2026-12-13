@@ -12,7 +12,7 @@ function PLUGIN:EnvKeys(ctx)
     if os_type == "linux" then
         return {
             { key = "KEPLER_HOME", value = mainPath },
-            { key = "PATH", value = mainPath .. "/squashfs-root" },
+            { key = "PATH", value = mainPath .. "/bin" },
         }
     end
 
